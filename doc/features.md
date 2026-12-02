@@ -33,8 +33,10 @@
   play/pause, left/right seek buttons, a seek bar, position/duration,
   video/audio/subtitle track buttons and a `CC` toggle.
 - Click the picture or press `Space` to pause/resume the active video. `←` and
-  `→` seek five seconds; `Ctrl`+`←`/`→` step one frame and keep the video
-  paused. Clicking or dragging the seek bar seeks to that time.
+  `→` seek five seconds; holding either key keeps seeking at 3× speed with a
+  live preview, advancing only as fast as the decoder can show the frames.
+  `Ctrl`+`←`/`→` step one frame and keep the video paused. Clicking or
+  dragging the seek bar seeks to that time.
 - Hovering or dragging over the seek bar shows a thumbnail preview and its time.
   The preview uses a separate decoder thread that opens lazily, decodes one
   low-resolution frame per second bucket, keeps a small cache of 64 thumbnails
@@ -84,7 +86,8 @@
 - The `S` chip is available only with **more than one video** and no images.
   It is greyed out for a single video or any mixed image/video grid.
 - Turning sync on pauses every video first. While it is on, play/pause, the
-  five-second seeks and frame stepping are sent to every video in the grid.
+  five-second seeks (including a held arrow key) and frame stepping are sent
+  to every video in the grid.
   The seek bar stays **per video**, because clips can have different durations;
   clicking it only seeks the cell under the pointer.
 - The mode starts with the whole group paused. If one video reaches its end,

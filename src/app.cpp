@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -278,6 +279,30 @@ struct AppState {
     // Videos that have already reached the end and were handled by sync mode.
     // They stay paused at the end while the rest of the group may resume.
     std::vector<int> syncHandledEnded;
+    // Hold-to-seek: an arrow key held down keeps seeking instead of stepping
+    // five seconds per OS key repeat. A quick press is a tap and jumps five
+    // seconds on release. Each video gets one position request at a time and
+    // the next one is only sent after the decoder has shown the previous one,
+    // so the picture previews the clip instead of the target running ahead of
+    // the decoder.
+    struct SeekHoldState {
+        struct Target {
+            int id = -1;
+            double anchor = 0.0;      // position when the press started
+            double position = 0.0;    // position last requested
+            std::uint64_t serial = 0; // player seekSerial when it was requested
+            bool awaiting = false;    // that request has not been served yet
+        };
+        int id = -1;             // entry that started the hold, -1 = inactive
+        int direction = 0;       // -1 backward, +1 forward
+        double heldSeconds = 0.0;
+        double lastTick = 0.0;   // monotonic seconds of the previous advance
+        double lastCommit = 0.0; // monotonic seconds of the previous seek
+        double lastRepeat = 0.0; // monotonic seconds of the last OS key repeat
+        double pending = 0.0;    // offset accumulated since the last seek
+        std::vector<Target> targets;
+    };
+    SeekHoldState seekHold;
 #endif
     // Solo mode: one image fills the grid (entered by double-clicking a cell).
     int soloId = -1;
@@ -602,6 +627,179 @@ void seekVideoBy(int id, double seconds) {
         if (target->isVideo && target->video) target->video->seekBy(seconds);
     }
     state().activeVideoId = id;
+    app::requestUpdate();
+}
+
+// --- hold-to-seek -----------------------------------------------------------
+// Tapping an arrow key jumps kSeekTapSeconds. Holding it keeps moving at a
+// constant kSeekHoldSpeed: the offset grows every frame and seeks are
+// committed a few dozen times per second instead of on every OS key repeat.
+// Releasing the key, or losing the repeat stream (focus loss), stops the hold.
+// A hold never adds the tap jump, and a tap re-anchors to where it started.
+constexpr double kSeekTapSeconds = 5.0;
+constexpr double kSeekHoldTapWindow = 0.20;  // shorter press = tap
+constexpr double kSeekHoldSpeed = 3.0;       // seconds of video per second
+constexpr double kSeekHoldCommitInterval = 0.04;
+constexpr double kSeekHoldRepeatTimeout = 2.0; // no repeat this long: stop
+
+double monotonicSeconds() {
+    using Clock = std::chrono::steady_clock;
+    static const Clock::time_point origin = Clock::now();
+    return std::chrono::duration<double>(Clock::now() - origin).count();
+}
+
+void stopSeekHold() {
+    auto& hold = state().seekHold;
+    hold.id = -1;
+    hold.direction = 0;
+    hold.pending = 0.0;
+    hold.targets.clear();
+}
+
+void startSeekHold(int id, int direction) {
+    stopSeekHold();
+    ImageEntry* target = findEntry(id);
+    if (target == nullptr || !target->isVideo || !target->video) return;
+    const bool group = state().syncMode && syncAvailable();
+    if (!group && target->video->status().failed) return;
+
+    auto& hold = state().seekHold;
+    const double now = monotonicSeconds();
+    hold.id = id;
+    hold.direction = direction;
+    hold.heldSeconds = 0.0;
+    hold.lastTick = now;
+    hold.lastCommit = now;
+    hold.lastRepeat = now;
+    hold.pending = 0.0;
+    for (auto& entry : state().images) {
+        if (!entry.isVideo || !entry.video) continue;
+        if (!group && entry.id != id) continue;
+        const imview::video::Status status = entry.video->status();
+        if (status.failed || !status.active) continue;
+        // Nothing is requested yet: a press may still turn out to be a tap.
+        hold.targets.push_back({entry.id, status.position, status.position,
+                                status.seekSerial, false});
+    }
+    if (hold.targets.empty()) {
+        stopSeekHold();
+        return;
+    }
+    state().activeVideoId = id;
+    app::requestUpdate();
+}
+
+// Ends a hold. A press shorter than the tap window is a tap and jumps
+// kSeekTapSeconds from where it started; a longer press keeps the position the
+// seek already reached, so holding never adds a five-second jump first.
+void finishSeekHold() {
+    auto& hold = state().seekHold;
+    if (hold.id < 0) return;
+    const bool tap = hold.heldSeconds < kSeekHoldTapWindow;
+    if (tap) {
+        for (auto& item : hold.targets) {
+            ImageEntry* entry = findEntry(item.id);
+            if (entry == nullptr || !entry->isVideo || !entry->video) continue;
+            const imview::video::Status status = entry->video->status();
+            double position = item.anchor + hold.direction * kSeekTapSeconds;
+            if (status.duration > 0.0) {
+                position = std::clamp(position, 0.0, status.duration);
+            } else {
+                position = std::max(0.0, position);
+            }
+            entry->video->seekTo(position);
+        }
+        app::requestUpdate();
+    }
+    stopSeekHold();
+}
+
+// Called for every auto-repeat event of a held arrow key. The repeats only act
+// as a heartbeat: the actual movement is driven by advanceSeekHold().
+void noteSeekHoldRepeat() {
+    if (state().seekHold.id < 0) return;
+    state().seekHold.lastRepeat = monotonicSeconds();
+}
+
+// True once every video has finished the seek requested for it. A target with
+// no request outstanding (the first frame of a hold) is already caught up;
+// failed or closed videos do not hold the scrub back.
+bool seekHoldCaughtUp() {
+    auto& targets = state().seekHold.targets;
+    for (auto& item : targets) {
+        if (!item.awaiting) continue;
+        ImageEntry* entry = findEntry(item.id);
+        if (entry == nullptr || !entry->isVideo || !entry->video) {
+            item.awaiting = false;
+            continue;
+        }
+        const imview::video::Status status = entry->video->status();
+        if (status.failed) {
+            item.awaiting = false;
+            continue;
+        }
+        if (status.seekSerial == item.serial) return false;
+        item.awaiting = false;
+    }
+    return true;
+}
+
+void advanceSeekHold() {
+    auto& hold = state().seekHold;
+    if (hold.id < 0) return;
+    const double now = monotonicSeconds();
+    if (now - hold.lastRepeat > kSeekHoldRepeatTimeout) {
+        // The release never arrived, for example because the window lost
+        // focus while the key was down.
+        stopSeekHold();
+        return;
+    }
+    double step = now - hold.lastTick;
+    hold.lastTick = now;
+    step = std::clamp(step, 0.0, 0.1);
+    hold.heldSeconds += step;
+    // Wait for the decoder to show the position requested last: the preview is
+    // the displayed frame, so the offset must not outrun it.
+    if (!seekHoldCaughtUp()) {
+        app::requestUpdate();
+        return;
+    }
+    hold.pending += hold.direction * kSeekHoldSpeed * step;
+    if (now - hold.lastCommit >= kSeekHoldCommitInterval) {
+        const double delta = hold.pending;
+        hold.pending = 0.0;
+        hold.lastCommit = now;
+        bool allAtBoundary = true;
+        for (auto& item : hold.targets) {
+            ImageEntry* entry = findEntry(item.id);
+            if (entry == nullptr || !entry->isVideo || !entry->video) continue;
+            const imview::video::Status status = entry->video->status();
+            item.position += delta;
+            if (status.duration > 0.0) {
+                item.position = std::clamp(item.position, 0.0, status.duration);
+            } else {
+                item.position = std::max(0.0, item.position);
+            }
+            entry->video->seekTo(item.position);
+            item.serial = status.seekSerial;
+            item.awaiting = true;
+            // Every video pinned at the end it is travelling towards means
+            // the hold has nothing left to move.
+            if (hold.direction > 0) {
+                if (status.duration <= 0.0 || item.position < status.duration) {
+                    allAtBoundary = false;
+                }
+            } else if (item.position > 0.0) {
+                allAtBoundary = false;
+            }
+        }
+        if (allAtBoundary) {
+            stopSeekHold();
+            return;
+        }
+    }
+    // Keep the frame loop awake while the key is held, so the offset keeps
+    // advancing even when the UI is otherwise idle.
     app::requestUpdate();
 }
 
@@ -1858,6 +2056,7 @@ void removeImage(int id) {
     if (state().activeVideoId == id) {
         state().activeVideoId = -1;
     }
+    if (state().seekHold.id == id) stopSeekHold();
     state().syncHandledEnded.erase(
         std::remove(state().syncHandledEnded.begin(), state().syncHandledEnded.end(), id),
         state().syncHandledEnded.end());
@@ -2487,6 +2686,10 @@ void updateDiffImage() {
 
 // --- compose -------------------------------------------------------------------
 
+// EUI 0.6.3 makes every `onClick` element keyboard-focusable and activates it
+// with Enter/Space. ImView keeps Space/Enter as global transport and review
+// shortcuts, so every click surface opts out of keyboard focus.
+
 // Toolbar building blocks -----------------------------------------------------
 
 // Small square toggle chip used for the E / H / P modes.
@@ -2508,6 +2711,7 @@ void composeToggleChip(eui::Ui& ui, const std::string& id, float x, float y,
         ui.rect(id + ".hit").size(size, size)
             .color({0.0f, 0.0f, 0.0f, 0.0f})
             .onClick(enabled ? onTap : std::function<void()>{})
+            .focusable(false)
             .cursor(enabled ? eui::CursorShape::Hand : eui::CursorShape::Arrow)
             .build();
     }).build();
@@ -2519,6 +2723,7 @@ void composeClickArea(eui::Ui& ui, const std::string& id, float width, float hei
     ui.rect(id).size(width, height)
         .color({0.0f, 0.0f, 0.0f, 0.0f})
         .onClick(onClick)
+        .focusable(false)
         .cursor(eui::CursorShape::Hand)
         .build();
 }
@@ -2568,6 +2773,7 @@ void composeTextButton(eui::Ui& ui, const std::string& id, float x, float y,
         ui.rect(id + ".hit").size(width, height)
             .color({0.0f, 0.0f, 0.0f, 0.0f})
             .onClick(enabled ? onTap : std::function<void()>{})
+            .focusable(false)
             .cursor(enabled ? eui::CursorShape::Hand : eui::CursorShape::Arrow)
             .build();
     }).build();
@@ -2631,6 +2837,7 @@ void composeWindowButton(eui::Ui& ui, const std::string& id, float x, float y,
         ui.rect(id + ".hit").size(width, height)
             .color({0.0f, 0.0f, 0.0f, 0.0f})
             .onClick(onTap)
+            .focusable(false)
             .cursor(eui::CursorShape::Hand)
             .build();
     }).build();
@@ -2814,6 +3021,7 @@ void composeVolumeSlider(eui::Ui& ui, float x, float y) {
                         applyGlobalVolumeToPlayers();
                         app::requestUpdate();
                     })
+                    .focusable(false)
                     .cursor(eui::CursorShape::Hand)
                     .build();
             }).build();
@@ -2922,6 +3130,7 @@ void composeToolbar(eui::Ui& ui, const eui::Screen& screen) {
                     imview::frame::toggleMaximizeWindow();
                 }
             })
+            .focusable(false)
             .cursor(eui::CursorShape::Arrow)
             .build();
 #else
@@ -2935,6 +3144,7 @@ void composeToolbar(eui::Ui& ui, const eui::Screen& screen) {
                     imview::frame::toggleMaximizeWindow();
                 }
             })
+            .focusable(false)
             .cursor(eui::CursorShape::Arrow)
             .build();
 #endif
@@ -3400,6 +3610,7 @@ void composeVideoTextButton(eui::Ui& ui, const std::string& id, float x, float y
         ui.rect(id + ".hit").size(width, height)
             .color({0.0f, 0.0f, 0.0f, 0.0f})
             .onClick(enabled ? onTap : std::function<void()>{})
+            .focusable(false)
             .onHover([](bool) { app::requestUpdate(); })
             .cursor(enabled ? eui::CursorShape::Hand : eui::CursorShape::Arrow)
             .build();
@@ -3432,6 +3643,7 @@ void composeVideoSeekButton(eui::Ui& ui, const std::string& id, float x, float y
         ui.rect(id + ".hit").size(width, height)
             .color({0.0f, 0.0f, 0.0f, 0.0f})
             .onClick(enabled ? onTap : std::function<void()>{})
+            .focusable(false)
             .onHover([](bool) { app::requestUpdate(); })
             .cursor(enabled ? eui::CursorShape::Hand : eui::CursorShape::Arrow)
             .build();
@@ -3465,6 +3677,7 @@ void composeVideoPlayButton(eui::Ui& ui, const std::string& id, float x, float y
         ui.rect(id + ".hit").size(width, height)
             .color({0.0f, 0.0f, 0.0f, 0.0f})
             .onClick(enabled ? onTap : std::function<void()>{})
+            .focusable(false)
             .onHover([](bool) { app::requestUpdate(); })
             .cursor(enabled ? eui::CursorShape::Hand : eui::CursorShape::Arrow)
             .build();
@@ -3474,6 +3687,7 @@ void composeVideoPlayButton(eui::Ui& ui, const std::string& id, float x, float y
 void seekVideoFraction(int entryId, float fraction) {
     ImageEntry* entry = findEntry(entryId);
     if (entry == nullptr || !entry->video) return;
+    stopSeekHold();
     const imview::video::Status status = entry->video->status();
     fraction = std::clamp(fraction, 0.0f, 1.0f);
     const double target = status.duration > 0.0 ? status.duration * fraction : 0.0;
@@ -3817,6 +4031,7 @@ void composeVideoCell(eui::Ui& ui, ImageEntry& entry, float x, float y,
             .onClick([entryId = entry.id] {
                 toggleVideoPlayback(entryId);
             })
+            .focusable(false)
             .onPress([entryId = entry.id](const core::PointerEvent& event, const core::Rect&) {
                 if (event.button != eui::PointerButton::Left) return;
                 state().activeVideoId = entryId;
@@ -3836,6 +4051,7 @@ void composeVideoCell(eui::Ui& ui, ImageEntry& entry, float x, float y,
             .onClick([entryId = entry.id] {
                 toggleVideoPlayback(entryId);
             })
+            .focusable(false)
             .onHover([entryId = entry.id](bool hovered) {
                 if (hovered) state().activeVideoId = entryId;
                 app::requestUpdate();
@@ -4270,6 +4486,7 @@ void composeAboutDialog(eui::Ui& ui, const eui::Screen& screen) {
     ui.rect("about.backdrop").size(screen.width, screen.height).zIndex(500)
         .color({0.0f, 0.0f, 0.0f, 0.55f})
         .onClick([] {})
+        .focusable(false)
         .cursor(eui::CursorShape::Arrow)
         .build();
     ui.stack("about").position(x, y).size(width, height).zIndex(501).content([&] {
@@ -4340,6 +4557,7 @@ void composeContextMenu(eui::Ui& ui, const eui::Screen& screen) {
         .zIndex(300)
         .color({0.0f, 0.0f, 0.0f, 0.0f})
         .onClick([] { setMenuOpen(false); })
+        .focusable(false)
         .cursor(eui::CursorShape::Arrow)
         .build();
 
@@ -4771,6 +4989,7 @@ void compose(eui::Ui& ui, const eui::Screen& screen) {
     // asynchronous opens or a video reaching its end.
     enforceSyncAvailability();
     enforcePlaybackRules();
+    advanceSeekHold();
     // The native Windows move loop blocks EUI's frame loop. With a video in the
     // grid, the toolbar drag surface drives a normal client-side move instead,
     // so decoded frames keep being composed while the window follows the mouse.
@@ -4816,7 +5035,7 @@ const DslAppConfig& dslAppConfig() {
         .title("ImView")
         .pageId("imview")
         .clearColor(kBackground)
-        .windowSize(1000, 700)
+        .windowSize(2000, 1400)
         .centerWindow()
         .minWindowSize(640, 420)
         .decorated(false)  // borderless: ImView draws its own title bar
@@ -4856,6 +5075,9 @@ const DslAppConfig& dslAppConfig() {
             imview::frame::setFileDropHandler(handleFileDrop);
             imview::frame::installBorderlessWindow(
                 kToolbarHeight, 80.0f, kTitleBarRightControls);
+            // The default size is large; on a smaller screen shrink it to the
+            // work area so the title bar and window buttons stay reachable.
+            imview::frame::fitWindowToWorkArea();
             imview::frame::centerWindow();
             imview::frame::setOpenPathsHandler(handleExternalOpen);
 
@@ -4889,33 +5111,48 @@ const DslAppConfig& dslAppConfig() {
                 return;
             }
 #if IMVIEW_ENABLE_VIDEO
+            // Ending the hold must not depend on the active video still
+            // existing: handle the release of either arrow before anything
+            // else returns early. A short press is applied as a tap here.
+            if (event.action == eui::KeyAction::Release &&
+                (event.key == eui::InputKey::Left ||
+                 event.key == eui::InputKey::Right)) {
+                finishSeekHold();
+                return;
+            }
             // The video that last received pointer attention receives the
             // transport shortcuts. Space stays as review-next in review mode.
             if (ImageEntry* activeVideo = findEntry(activeVideoId())) {
-                if (activeVideo->video && activeVideo->isVideo &&
-                    (event.action == eui::KeyAction::Press ||
-                     event.action == eui::KeyAction::Repeat)) {
-                    if (event.key == eui::InputKey::Left &&
-                        event.modifiers.control) {
-                        stepVideoFrames(activeVideo->id, -1);
+                if (activeVideo->video && activeVideo->isVideo) {
+                    const bool pressOrRepeat =
+                        event.action == eui::KeyAction::Press ||
+                        event.action == eui::KeyAction::Repeat;
+                    if (event.key == eui::InputKey::Left ||
+                        event.key == eui::InputKey::Right) {
+                        const int direction =
+                            event.key == eui::InputKey::Left ? -1 : 1;
+                        if (event.modifiers.control) {
+                            if (pressOrRepeat) {
+                                stopSeekHold();
+                                stepVideoFrames(activeVideo->id, direction);
+                            }
+                            return;
+                        }
+                        // A tap jumps five seconds; holding keeps seeking with
+                        // a ramping speed. The OS auto-repeat only acts as a
+                        // heartbeat, so the movement is independent of the
+                        // repeat rate and stops with the key.
+                        if (event.action == eui::KeyAction::Press) {
+                            startSeekHold(activeVideo->id, direction);
+                        } else if (event.action == eui::KeyAction::Repeat) {
+                            noteSeekHoldRepeat();
+                        }
                         return;
                     }
-                    if (event.key == eui::InputKey::Right &&
-                        event.modifiers.control) {
-                        stepVideoFrames(activeVideo->id, 1);
-                        return;
-                    }
-                    if (event.key == eui::InputKey::Left) {
-                        seekVideoBy(activeVideo->id, -5.0);
-                        return;
-                    }
-                    if (event.key == eui::InputKey::Right) {
-                        seekVideoBy(activeVideo->id, 5.0);
-                        return;
-                    }
-                    if (event.key == eui::InputKey::Space &&
-                        !state().reviewMode &&
-                        event.action == eui::KeyAction::Press) {
+                    if (event.action == eui::KeyAction::Press &&
+                        event.key == eui::InputKey::Space &&
+                        !state().reviewMode) {
+                        stopSeekHold();
                         toggleVideoPlayback(activeVideo->id);
                         return;
                     }

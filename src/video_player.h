@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 
@@ -35,6 +36,10 @@ struct Status {
     int audioTrackCount = 0;
     int subtitleTrack = -1;
     int subtitleTrackCount = 0;
+    // Increments each time the decoder loop has finished a seek request. The
+    // UI uses it to pace scrubbing (a held arrow key) so it never asks for a
+    // new position before the previous one is on screen.
+    std::uint64_t seekSerial = 0;
 };
 
 // One video cell. The object owns the decoder/audio/preview threads and is

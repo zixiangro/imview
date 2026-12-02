@@ -114,6 +114,9 @@ techniques.
 ### EUI-NEO traps worth re-reading before touching input or images
 
 - `on*()` builder calls force the Hand cursor; `.cursor(...)` must come last.
+- Since EUI-NEO v0.6.3 `onClick` makes the element keyboard-focusable and
+  Enter/Space activates it. Every click surface calls `.focusable(false)` so it
+  cannot swallow the global Space/Enter shortcuts.
 - A `ui.rect` without an explicit colour is opaque white.
 - `ImageStream` is a one-shot mailbox; see `doc/architecture.md` for the two
   streams per image.
@@ -131,6 +134,8 @@ techniques.
   `imview::frame::installBorderlessWindow` (80/270/302 on the left, 300 on the
   right). With a video present the window uses a client-side drag so decoded
   frames keep composing; image-only windows use the native move loop.
+  `fitWindowToWorkArea()` runs before the first `centerWindow()` so the
+  default 2000 x 1400 window is clamped on smaller screens.
 - The About dialog exposes no integration switches. Do not register file
   associations or the context-menu helper at startup. Media candidates are
   written only by the `--register-integration` maintenance command. The helper

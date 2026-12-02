@@ -43,6 +43,10 @@ bool isMaximized();
 // Centres the window on the work area of the monitor it currently belongs to.
 void centerWindow();
 
+// Shrinks the window to the work area of its monitor when the requested size
+// does not fit (for example on a screen smaller than the default window).
+void fitWindowToWorkArea();
+
 // Enables/disables the native title-bar drag band. While an in-app menu is
 // open, dragging must be suppressed so clicks reach the UI and dismiss it.
 void setTitleBarDragEnabled(bool enabled);

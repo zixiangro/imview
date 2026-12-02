@@ -753,6 +753,28 @@ void toggleMaximizeWindow() {
 #endif
 }
 
+void fitWindowToWorkArea() {
+#if defined(_WIN32)
+    HWND hwnd = nativeWindow();
+    if (hwnd == nullptr || IsZoomed(hwnd) != FALSE) return;
+    RECT window{};
+    if (!GetWindowRect(hwnd, &window)) return;
+    MONITORINFO monitor{};
+    monitor.cbSize = sizeof(monitor);
+    if (!GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) {
+        return;
+    }
+    const int width = window.right - window.left;
+    const int height = window.bottom - window.top;
+    const int workWidth = monitor.rcWork.right - monitor.rcWork.left;
+    const int workHeight = monitor.rcWork.bottom - monitor.rcWork.top;
+    if (width <= workWidth && height <= workHeight) return;
+    SetWindowPos(hwnd, nullptr, 0, 0, std::min(width, workWidth),
+                 std::min(height, workHeight),
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+#endif
+}
+
 void closeWindow() {
 #if defined(_WIN32)
     if (HWND hwnd = nativeWindow()) PostMessageW(hwnd, WM_CLOSE, 0, 0);

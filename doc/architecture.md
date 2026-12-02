@@ -30,6 +30,10 @@ logical, drag callbacks are physical. `imview::frame::dpiScale()` converts the
 latter, which the cell move handle needs because a pressed element keeps the
 pointer capture and therefore receives no hover callbacks from other cells.
 
+Keyboard shortcuts are handled by the window-wide `onKeyEvent` handler. Click
+surfaces opt out of EUI's keyboard focus (`.focusable(false)`) so Space and Enter
+always reach that handler instead of activating the last clicked control.
+
 ## Threading
 
 | Thread | Work |
@@ -236,6 +240,10 @@ and performs no work while the pointer is away from the seek bar.
 | `WM_LBUTTONDBLCLK` | Maximise/restore in the client-side drag mode |
 | `DwmSetWindowAttribute` | Square corners and no native border line while maximised |
 | `SetWindowRgn` | Full-window region while maximised, so DWM cannot reveal the desktop at rounded corners |
+
+`fitWindowToWorkArea()` shrinks the initial window to the monitor work area
+before the first `centerWindow()`, so the configured default size cannot push
+the title bar off screen.
 
 `IDropTarget` is registered with `RegisterDragDrop`. It converts `CF_HDROP`
 paths to UTF-8, reports drag enter/over/leave/drop with logical client

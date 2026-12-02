@@ -5,7 +5,8 @@ that ImView builds on. A few desktop behaviours have no public EUI-NEO API yet,
 so ImView implements them in its own files. This page lists those adaptations
 and the capability that would let them move back into the framework.
 
-Nothing here is a fork: `3rd/EUI-NEO` stays untouched.
+Nothing here is a fork: `3rd/EUI-NEO` stays untouched. The page was last
+checked against EUI-NEO v0.6.7.
 
 ## Borderless window and native frame behaviour
 
@@ -29,7 +30,40 @@ splitter cursor).
 
 **Migration.** A public custom-title-bar / borderless-window mode with native
 move, resize, snap, maximise and DWM integration would replace most of
-`window_frame.cpp`.
+`window_frame.cpp`. EUI-NEO v0.6.7 added `eui::window::beginWindowMove` and
+`beginWindowResize`, but only for X11 and Wayland, so Windows still needs the
+subclassing above. ImView also keeps its app-driven drag while a video plays,
+because the native move loop would freeze decoded frames.
+
+## Keyboard focus and global shortcuts
+
+**Gap.** Since EUI-NEO v0.6.3 every `onClick` element becomes keyboard-focusable
+and Enter/Space activates it, and Tab moves focus between those elements. A
+window-wide Enter/Space shortcut can therefore be consumed by whichever control
+was clicked last.
+
+**Adaptation.** Every click surface in `src/app.cpp` calls `.focusable(false)`
+after `.onClick(...)`, which keeps the elements out of the focus order and
+restores the pre-0.6.3 behaviour. ImView owns Space (play/pause, review next)
+and does not use focus rings, Tab navigation or Enter activation.
+
+**Migration.** An app-level switch that reserves chosen keys for the global
+handler, or an element option that opts out of Enter/Space activation while
+staying focusable, would let the click surfaces stay accessible.
+
+## Initial window sizing
+
+**Gap.** A configured window size is applied as-is; EUI-NEO does not clamp it to
+the monitor work area. The 2000 x 1400 default is larger than a 1080p work area.
+
+**Adaptation.** `imview::frame::fitWindowToWorkArea()` (`src/window_frame.cpp`)
+shrinks the window to the work area when it does not fit, right after
+`installBorderlessWindow()` and before `centerWindow()`.
+
+**Migration.** A work-area clamp on the initial window size, or a
+`fitToWorkArea` window operation, would remove the extra Win32 step. The
+`logicalWindowSize()` configuration added in v0.6.5 covers DPI-relative sizing
+but not the clamp.
 
 ## File drag and drop
 

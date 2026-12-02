@@ -47,6 +47,7 @@ transport appears when the pointer enters the cell and hides when it leaves.
 | Click on the picture | Pause or resume the active video; in sync mode, the whole group |
 | `Space` | Pause or resume the active video; in review mode `Space` advances the pair instead |
 | `←` / `→` | Seek five seconds back or forward |
+| `←` / `→` (hold) | Keep seeking at 3× speed with a live preview |
 | `Ctrl`+`←` / `Ctrl`+`→` | Step one frame back or forward and keep the video paused |
 | Click/drag the seek bar | Seek to that position |
 | Hover/drag over the seek bar | Show a thumbnail preview and its time |
@@ -78,6 +79,7 @@ from that state works from the video's end.
 | `S` chip | Enter or leave sync mode |
 | Play/pause | Apply to every video together |
 | `←` / `→` | Seek every video five seconds |
+| `←` / `→` (hold) | Keep seeking every video, at the same 3× speed |
 | `Ctrl`+`←` / `Ctrl`+`→` | Step every video by one frame |
 | Seek-bar click/drag | Seek only the cell under the pointer (durations can differ) |
 | Track buttons | Change the track in that cell only |

@@ -9,7 +9,7 @@ least one device pixel wide instead of blurring across two.
 
 | Property | Value |
 |---|---|
-| Initial size | 1000 x 700 |
+| Initial size | 2000 x 1400, clamped to the monitor work area when it does not fit |
 | Initial position | centred on the monitor work area |
 | Minimum size | 640 x 420 |
 | Frame source | `src/window_frame.cpp` (Win32) |

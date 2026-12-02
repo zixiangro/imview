@@ -1946,6 +1946,7 @@ private:
 
         if (!decoder.seek(target)) {
             // A failed user seek should not stop a file that can still play.
+            noteSeekHandled();
             return true;
         }
         {
@@ -1974,7 +1975,10 @@ private:
                     havePrevious = true;
                     continue;
                 }
-                if (!submit(frame, pts)) return true;
+                if (!submit(frame, pts)) {
+                    noteSeekHandled();
+                    return true;
+                }
                 lastShownPts = pts;
                 clockBase = pts;
                 clockStart = Clock::now();
@@ -1985,14 +1989,25 @@ private:
             if (!submitted && havePrevious) {
                 // Seeking at or past the end: show the last frame instead of
                 // leaving the old position or jumping back to the start.
-                if (!submit(previous, previousPts)) return true;
+                if (!submit(previous, previousPts)) {
+                    noteSeekHandled();
+                    return true;
+                }
                 lastShownPts = previousPts;
                 clockBase = previousPts;
                 clockStart = Clock::now();
                 resetClock = false;
             }
         }
+        noteSeekHandled();
         return true;
+    }
+
+    // Marks a seek request as served. Called from the decoder thread only, but
+    // the status copy is handed to the UI thread, hence the mutex.
+    void noteSeekHandled() {
+        std::lock_guard lock(mutex_);
+        status_.seekSerial = ++seekSerial_;
     }
 
     bool performStep(Decoder& decoder, int delta, double& lastShownPts,
@@ -2282,6 +2297,7 @@ private:
     double lastShownPts_ = 0.0;
     double seekRequest_ = -1.0;
     int stepRequest_ = 0;
+    std::uint64_t seekSerial_ = 0; // guarded by mutex_
     std::mutex audioOpMutex_;
     std::atomic<bool> stop_{false};
     std::atomic<bool> paused_{false};
