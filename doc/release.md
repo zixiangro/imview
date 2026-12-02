@@ -7,8 +7,9 @@ compiled into the executable as a Windows version resource, so
 `imview.exe → Properties → Details` shows it. Bump it there; nothing else needs
 editing.
 
-`0.x.y` means preview: features may change without notice. `1.0.0` is the first
-stable release and will be tagged; preview builds are not tagged.
+`0.x.y` means preview: features may change without notice. Every version is
+published on GitHub under its `vX.Y.Z` tag; 0.x releases are marked
+*pre-release*, and `1.0.0` is the first normal release.
 
 ## What a release consists of
 
@@ -57,12 +58,12 @@ git submodule status          # EUI-NEO and FFmpeg commits
 folder (binary, notices, licence texts):
 
 ```sh
-cmake --install build --prefix dist/imview-0.2.5-win64
-cd dist && zip -r imview-0.2.5-win64.zip imview-0.2.5-win64
+cmake --install build --prefix dist/imview-0.2.6-win64
+cd dist && zip -r imview-0.2.6-win64.zip imview-0.2.6-win64
 ```
 
 ```text
-imview-0.2.5-win64/
+imview-0.2.6-win64/
 ├─ imview.exe
 ├─ LICENSE                     (Unlicense, applies to ImView itself)
 ├─ THIRD-PARTY-NOTICES.md
@@ -82,12 +83,25 @@ The licence files are copied out of the pinned submodule at install time, so
 they always match the code that was built. Adding a component means adding a
 row to `3rd/THIRD-PARTY-NOTICES.md` and one `install(FILES ...)` line.
 
+## Publishing
+
+Push the version commit, tag it, and attach the zip to a GitHub pre-release:
+
+```sh
+git push origin main
+git tag v0.2.6 && git push origin v0.2.6
+gh release create v0.2.6 dist/imview-0.2.6-win64.zip --prerelease --notes-file notes.md
+```
+
+The notes record the two submodule commits built into the binary (see above) and
+the user-visible changes since the previous version.
+
 ## Verification before publishing
 
 | Check | Command |
 |---|---|
 | Logic tests | `ctest --output-on-failure` in `build/` passes |
-| Version resource | right-click → Properties → Details shows `0.2.5` |
+| Version resource | right-click → Properties → Details shows `0.2.6` |
 | No icon | the exe has none yet (the project has not picked one) |
 | Runs from an empty directory | copy only `imview.exe` somewhere and start it; no assets are needed |
 | Chinese paths | open a folder with Chinese names; the sidebar must render them |
