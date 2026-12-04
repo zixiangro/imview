@@ -118,12 +118,10 @@ int runRegistryGuardTests() {
               HKEY_CURRENT_USER,
               L"Software\\Classes\\.jpg\\OpenWithProgids"),
           "image OpenWithProgids value delete");
-#if IMVIEW_ENABLE_VIDEO
     check(isSafeRegistryDeleteValuePath(
               HKEY_CURRENT_USER,
               L"Software\\Classes\\.mp4\\OpenWithProgids"),
           "video OpenWithProgids value delete");
-#endif
     check(!isSafeRegistryDeleteValuePath(
               HKEY_CURRENT_USER,
               L"Software\\Classes\\.exe\\OpenWithProgids"),

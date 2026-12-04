@@ -23,13 +23,20 @@ const std::vector<std::string>& imageExtensions() {
     return extensions;
 }
 
-const std::vector<std::string>& videoExtensions() {
-#if IMVIEW_ENABLE_VIDEO
+const std::vector<std::string>& knownVideoExtensions() {
+    // Every extension ImView has registered, independent of whether this build
+    // can play video. Uninstalling an image-only build still has to remove the
+    // ImView.Video OpenWithProgids values left by an earlier video build.
     static const std::vector<std::string> extensions = {
         ".mp4", ".m4v", ".mov", ".3gp", ".3g2", ".mkv", ".webm", ".avi",
         ".flv", ".f4v", ".wmv", ".asf", ".ts", ".mts", ".m2ts", ".mpg",
         ".mpeg", ".mpe", ".vob", ".ogv", ".rm", ".rmvb", ".divx"};
     return extensions;
+}
+
+const std::vector<std::string>& videoExtensions() {
+#if IMVIEW_ENABLE_VIDEO
+    return knownVideoExtensions();
 #else
     static const std::vector<std::string> extensions;
     return extensions;

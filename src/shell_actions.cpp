@@ -84,7 +84,7 @@ bool isMediaExtension(const std::wstring& extension) {
         for (const auto& value : imview::media::imageExtensions()) {
             values.push_back(imview::utf8::widen(value));
         }
-        for (const auto& value : imview::media::videoExtensions()) {
+        for (const auto& value : imview::media::knownVideoExtensions()) {
             values.push_back(imview::utf8::widen(value));
         }
         return values;
@@ -838,7 +838,9 @@ bool syncMediaAssociations(bool images, bool videos) {
         }
     };
     extensionGroup(imview::media::imageExtensions(), images, imageProgId);
-    extensionGroup(imview::media::videoExtensions(), videos, videoProgId);
+    // Use the full historical list: an image-only build disables videos and
+    // must still remove the ImView.Video values left under .mp4 and friends.
+    extensionGroup(imview::media::knownVideoExtensions(), videos, videoProgId);
 
     SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, nullptr, nullptr);
     return ok;

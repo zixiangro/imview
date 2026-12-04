@@ -692,9 +692,11 @@ void startSeekHold(int id, int direction) {
 // Ends a hold. A press shorter than the tap window is a tap and jumps
 // kSeekTapSeconds from where it started; a longer press keeps the position the
 // seek already reached, so holding never adds a five-second jump first.
-void finishSeekHold() {
+// Releasing the opposite arrow must not end a hold that is still moving in the
+// other direction.
+void finishSeekHold(int direction) {
     auto& hold = state().seekHold;
-    if (hold.id < 0) return;
+    if (hold.id < 0 || hold.direction != direction) return;
     const bool tap = hold.heldSeconds < kSeekHoldTapWindow;
     if (tap) {
         for (auto& item : hold.targets) {
@@ -1925,36 +1927,52 @@ void computeStats(ImageEntry& entry) {
     const float v0 = std::min(entry.selY0, entry.selY1);
     const float v1 = std::max(entry.selY0, entry.selY1);
 
-    constexpr int kSteps = 128;
+    // Map the normalised selection back to a source-pixel rectangle. Visiting
+    // every pixel that overlaps the ROI avoids the aliasing of a fixed number
+    // of samples per axis: a periodic pattern such as alternating one-pixel
+    // columns could line up with the sample grid and report a value that is
+    // nowhere near the real average.
+    float sx0 = u0;
+    float sx1 = u1;
+    float sy0 = v0;
+    float sy1 = v1;
+    switch (entry.rotation) {
+        case 1: sx0 = v0;        sx1 = v1;        sy0 = 1.0f - u1; sy1 = 1.0f - u0; break;
+        case 2: sx0 = 1.0f - u1; sx1 = 1.0f - u0; sy0 = 1.0f - v1; sy1 = 1.0f - v0; break;
+        case 3: sx0 = 1.0f - v1; sx1 = 1.0f - v0; sy0 = u0;        sy1 = u1;        break;
+        default: break;
+    }
+    const auto pixelSpan = [](float start, float end, int size) {
+        int first = std::clamp(
+            static_cast<int>(std::floor(start * static_cast<float>(size))),
+            0, size - 1);
+        int last = std::clamp(
+            static_cast<int>(std::ceil(end * static_cast<float>(size))) - 1,
+            0, size - 1);
+        if (first > last) {
+            // A selection smaller than one source pixel still averages the
+            // pixel under its centre, like a click-to-sample selection.
+            first = last = std::clamp(
+                static_cast<int>(((start + end) * 0.5f) *
+                                 static_cast<float>(size)),
+                0, size - 1);
+        }
+        return std::pair<int, int>{first, last};
+    };
+    const auto [firstX, lastX] = pixelSpan(sx0, sx1, imageWidth);
+    const auto [firstY, lastY] = pixelSpan(sy0, sy1, imageHeight);
+
     double sumR = 0.0;
     double sumG = 0.0;
     double sumB = 0.0;
-    int count = 0;
+    std::uint64_t count = 0;
     const auto* data = entry.pixels->data();
-    // A click without dragging is still a valid 1x1 ROI. Use a single sample in
-    // that case instead of repeating the same pixel 128x128 times.
-    const int columns = u1 > u0 ? kSteps : 1;
-    const int rows = v1 > v0 ? kSteps : 1;
-    for (int row = 0; row < rows; ++row) {
-        const float v = rows == 1
-            ? (v0 + v1) * 0.5f
-            : v0 + (v1 - v0) * ((static_cast<float>(row) + 0.5f) / kSteps);
-        for (int column = 0; column < columns; ++column) {
-            const float u = columns == 1
-                ? (u0 + u1) * 0.5f
-                : u0 + (u1 - u0) * ((static_cast<float>(column) + 0.5f) / kSteps);
-            // Inverse of the clockwise display rotation.
-            float su = u;
-            float sv = v;
-            switch (entry.rotation) {
-                case 1: su = v;        sv = 1.0f - u; break;
-                case 2: su = 1.0f - u; sv = 1.0f - v; break;
-                case 3: su = 1.0f - v; sv = u;        break;
-                default: break;
-            }
-            const int px = std::clamp(static_cast<int>(su * imageWidth), 0, imageWidth - 1);
-            const int py = std::clamp(static_cast<int>(sv * imageHeight), 0, imageHeight - 1);
-            const std::uint8_t* pixel = data + (static_cast<std::size_t>(py) * imageWidth + px) * 4u;
+    for (int py = firstY; py <= lastY; ++py) {
+        const std::uint8_t* row =
+            data + static_cast<std::size_t>(py) * imageWidth * 4u;
+        for (int px = firstX; px <= lastX; ++px) {
+            const std::uint8_t* pixel =
+                row + static_cast<std::size_t>(px) * 4u;
             sumR += pixel[0];
             sumG += pixel[1];
             sumB += pixel[2];
@@ -5117,7 +5135,9 @@ const DslAppConfig& dslAppConfig() {
             if (event.action == eui::KeyAction::Release &&
                 (event.key == eui::InputKey::Left ||
                  event.key == eui::InputKey::Right)) {
-                finishSeekHold();
+                const int direction =
+                    event.key == eui::InputKey::Left ? -1 : 1;
+                finishSeekHold(direction);
                 return;
             }
             // The video that last received pointer attention receives the

@@ -275,6 +275,9 @@ void testMediaPaths() {
     CHECK(imview::media::isImagePath("folder\\image.JpEg"));
     CHECK(imview::media::isImagePath("animation.gif"));
     CHECK(!imview::media::isVideoPath("animation.gif"));
+    // Registry cleanup needs the full video list even when this build cannot
+    // play video.
+    CHECK(!imview::media::knownVideoExtensions().empty());
 
 #if IMVIEW_ENABLE_VIDEO
     CHECK(imview::media::isVideoPath("clip.MP4"));

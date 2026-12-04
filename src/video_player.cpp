@@ -1569,7 +1569,14 @@ struct Player::Impl {
     }
 
     void close() {
-        stop_ = true;
+        {
+            // Set the flag while holding the same mutex the worker uses for its
+            // wait predicates. Otherwise a notify can land after the worker
+            // checks the predicate but before it starts waiting, leaving the
+            // UI thread blocked in join() forever.
+            std::lock_guard lock(mutex_);
+            stop_ = true;
+        }
         commandCv_.notify_all();
         if (worker_.joinable()) worker_.join();
         if (preview_) preview_->close();
@@ -1998,6 +2005,9 @@ private:
                 clockStart = Clock::now();
                 resetClock = false;
             }
+            // The target frame has already been submitted; do not leave a
+            // pending drop window that would affect a later resume.
+            dropUntil = -1.0;
         }
         noteSeekHandled();
         return true;
@@ -2186,6 +2196,11 @@ private:
         Clock::time_point clockStart = Clock::now();
         double dropUntil = -1.0;
         double lastShownPts = 0.0;
+        // Kept across loop iterations so a seek that runs past the last frame
+        // can still display it when the decoder reports End.
+        Nv12Frame lastDecoded;
+        double lastDecodedPts = 0.0;
+        bool haveLastDecoded = false;
         lastUiUpdate_ = Clock::now();
 
         while (!stop_ && !failed_) {
@@ -2217,6 +2232,9 @@ private:
                 continue;
             }
             if (step != 0) {
+                // Stepping supersedes a playing seek that has not shown its
+                // target frame yet.
+                dropUntil = -1.0;
                 if (!performStep(decoder, step, lastShownPts, resetClock,
                                  clockBase, clockStart)) {
                     break;
@@ -2242,6 +2260,17 @@ private:
             const Decoder::NextResult result = decoder.next(frame, pts);
             if (result == Decoder::NextResult::End) {
                 if (stop_) break;
+                // A seek whose target is at or past the end never reaches a
+                // frame with pts >= target. Show the last decoded frame and
+                // only then acknowledge the seek.
+                if (dropUntil >= 0.0) {
+                    if (haveLastDecoded) {
+                        if (!submit(lastDecoded, lastDecodedPts)) break;
+                        lastShownPts = lastDecodedPts;
+                    }
+                    dropUntil = -1.0;
+                    noteSeekHandled();
+                }
                 // Do not loop: pause on the final frame. Toggling play from
                 // this state requests seek(0) in togglePlayPause().
                 {
@@ -2267,10 +2296,23 @@ private:
                 fail(decoder.error());
                 break;
             }
-            if (dropUntil >= 0.0 && pts + 0.001 < dropUntil) {
+            lastDecoded = frame;
+            lastDecodedPts = pts;
+            haveLastDecoded = true;
+            if (dropUntil >= 0.0) {
+                if (pts + 0.001 < dropUntil) continue;
+                // The seek target frame is about to be committed. Only after
+                // submit() may seekSerial advance, or the UI can start the
+                // next hold seek and interrupt this one before it is visible.
+                if (!presentAt(pts, resetClock, clockBase, clockStart)) {
+                    continue;
+                }
+                if (!submit(frame, pts)) break;
+                lastShownPts = pts;
+                dropUntil = -1.0;
+                noteSeekHandled();
                 continue;
             }
-            dropUntil = -1.0;
             if (!presentAt(pts, resetClock, clockBase, clockStart)) {
                 continue;
             }

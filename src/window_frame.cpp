@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <filesystem>
 #include <functional>
 #include <string>
 #include <utility>
@@ -828,7 +829,15 @@ bool forwardOpenPaths(const std::vector<std::string>& paths) {
     if (paths.empty()) return false;
     std::wstring payload;
     for (const std::string& path : paths) {
-        const std::wstring wide = imview::utf8::widen(path);
+        // The receiving window has its own working directory, so forward a
+        // fully resolved path. A relative path would otherwise be resolved
+        // against the other process's cwd and could open a different file.
+        std::error_code error;
+        std::filesystem::path absolute =
+            std::filesystem::absolute(std::filesystem::u8path(path), error);
+        const std::string forwarded =
+            error ? path : absolute.lexically_normal().u8string();
+        const std::wstring wide = imview::utf8::widen(forwarded);
         if (wide.empty()) continue;
         if (!payload.empty()) payload.push_back(L'\n');
         payload += wide;
