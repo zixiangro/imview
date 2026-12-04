@@ -58,12 +58,12 @@ git submodule status          # EUI-NEO and FFmpeg commits
 folder (binary, notices, licence texts):
 
 ```sh
-cmake --install build --prefix dist/imview-0.2.6-win64
-cd dist && zip -r imview-0.2.6-win64.zip imview-0.2.6-win64
+cmake --install build --prefix dist/imview-0.2.7-win64
+cd dist && zip -r imview-0.2.7-win64.zip imview-0.2.7-win64
 ```
 
 ```text
-imview-0.2.6-win64/
+imview-0.2.7-win64/
 ├─ imview.exe
 ├─ LICENSE                     (Unlicense, applies to ImView itself)
 ├─ THIRD-PARTY-NOTICES.md
@@ -89,8 +89,8 @@ Push the version commit, tag it, and attach the zip to a GitHub pre-release:
 
 ```sh
 git push origin main
-git tag v0.2.6 && git push origin v0.2.6
-gh release create v0.2.6 dist/imview-0.2.6-win64.zip --prerelease --notes-file notes.md
+git tag v0.2.7 && git push origin v0.2.7
+gh release create v0.2.7 dist/imview-0.2.7-win64.zip --prerelease --notes-file notes.md
 ```
 
 The notes record the two submodule commits built into the binary (see above) and
@@ -101,7 +101,7 @@ the user-visible changes since the previous version.
 | Check | Command |
 |---|---|
 | Logic tests | `ctest --output-on-failure` in `build/` passes |
-| Version resource | right-click → Properties → Details shows `0.2.6` |
+| Version resource | right-click → Properties → Details shows `0.2.7` |
 | No icon | the exe has none yet (the project has not picked one) |
 | Runs from an empty directory | copy only `imview.exe` somewhere and start it; no assets are needed |
 | Chinese paths | open a folder with Chinese names; the sidebar must render them |
